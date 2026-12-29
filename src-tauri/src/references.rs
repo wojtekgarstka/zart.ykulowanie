@@ -40,7 +40,7 @@ impl ReferenceDetector {
                 },
             },
             RefPattern {
-                regex: Regex::new(r"[Uu]staw[ay]\s+z\s+dnia\s+([\d\s\w]+)\s+r\.?(?:\s+Nr\s+\d+)?(?:\s+poz\.?\s+(\d+))?").unwrap(),
+                regex: Regex::new(r"[Uu]staw\w*\s+z\s+dnia\s+([\d\s\w]+?)\s+(\d{4})\s*r\.?(?:\s+Nr\s+\d+)?(?:\s+poz\.?\s+(\d+))?").unwrap(),
                 ref_type: "external_act",
                 extract: |caps| RefMatch {
                     target_act_id: None,

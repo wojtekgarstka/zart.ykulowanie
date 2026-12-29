@@ -4,6 +4,8 @@ mod eli;
 mod models;
 mod parser;
 mod references;
+#[cfg(test)]
+mod tests;
 
 use std::path::PathBuf;
 
@@ -37,6 +39,17 @@ pub fn run() {
             commands::save_settings,
             commands::search_acts_eli,
             commands::rescan_references,
+            commands::add_bookmark,
+            commands::remove_bookmark,
+            commands::is_bookmarked,
+            commands::list_bookmarks,
+            commands::add_reading_history,
+            commands::get_reading_history,
+            commands::search_in_act,
+            commands::search_all_acts,
+            commands::get_last_viewed_act,
+            commands::get_article_reference_count,
+            commands::load_demo,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

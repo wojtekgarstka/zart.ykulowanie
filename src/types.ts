@@ -57,4 +57,42 @@ export interface AppSettings {
   font_size: number;
 }
 
+export interface Bookmark {
+  id: string;
+  article_id: string;
+  act_id: string;
+  note: string | null;
+  created_at: string;
+}
+
+export interface BookmarkWithArticle {
+  bookmark: Bookmark;
+  article_number: string;
+  article_label: string;
+  article_content: string;
+  act_title: string;
+}
+
+export interface ReadingHistoryEntry {
+  id: string;
+  act_id: string;
+  article_id: string | null;
+  viewed_at: string;
+  act_title: string;
+  article_label: string | null;
+}
+
+export interface SearchResult {
+  article_id: string;
+  article_number: string;
+  article_label: string;
+  snippet: string;
+}
+
 export type ReferenceMode = "popup" | "split";
+
+export interface NavEntry {
+  actId: string;
+  articleId: string | null;
+  label: string;
+}

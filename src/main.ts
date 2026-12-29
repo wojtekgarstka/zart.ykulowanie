@@ -4,9 +4,13 @@ import type {
   ActWithArticles,
   AppSettings,
   Article,
+  BookmarkWithArticle,
   CrossReference,
   LegalAct,
+  NavEntry,
+  ReadingHistoryEntry,
   ReferenceTarget,
+  SearchResult,
 } from "./types";
 
 interface AppState {
@@ -15,6 +19,15 @@ interface AppState {
   settings: AppSettings;
   searchQuery: string;
   articleRefs: Map<string, CrossReference[]>;
+  bookmarks: BookmarkWithArticle[];
+  readingHistory: ReadingHistoryEntry[];
+  bookmarkedIds: Set<string>;
+  navHistory: NavEntry[];
+  navIndex: number;
+  sidebarCollapsed: boolean;
+  activeTab: string;
+  searchResults: SearchResult[];
+  searchIndex: number;
 }
 
 const state: AppState = {
@@ -27,6 +40,15 @@ const state: AppState = {
   },
   searchQuery: "",
   articleRefs: new Map(),
+  bookmarks: [],
+  readingHistory: [],
+  bookmarkedIds: new Set(),
+  navHistory: [],
+  navIndex: -1,
+  sidebarCollapsed: false,
+  activeTab: "acts",
+  searchResults: [],
+  searchIndex: -1,
 };
 
 function $(selector: string): HTMLElement {
@@ -45,7 +67,10 @@ function showToast(message: string, type: "success" | "error" = "success") {
 }
 
 function applySettings() {
-  document.documentElement.setAttribute("data-theme", state.settings.theme);
+  const theme = state.settings.theme === "system"
+    ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+    : state.settings.theme;
+  document.documentElement.setAttribute("data-theme", theme);
   document.documentElement.style.setProperty(
     "--font-size-base",
     `${state.settings.font_size}px`,
@@ -72,6 +97,25 @@ async function loadActs() {
     renderActsList();
   } catch (e) {
     showToast(`Failed to load acts: ${e}`, "error");
+  }
+}
+
+async function loadBookmarks() {
+  try {
+    state.bookmarks = await api.listBookmarks();
+    state.bookmarkedIds = new Set(state.bookmarks.map((b) => b.bookmark.article_id));
+    renderBookmarksList();
+  } catch (e) {
+    console.error("Failed to load bookmarks:", e);
+  }
+}
+
+async function loadReadingHistory() {
+  try {
+    state.readingHistory = await api.getReadingHistory(30);
+    renderHistoryList();
+  } catch (e) {
+    console.error("Failed to load history:", e);
   }
 }
 
@@ -115,7 +159,103 @@ function renderActsList() {
   }
 }
 
-async function selectAct(actId: string) {
+function renderBookmarksList() {
+  const container = $("#bookmarks-list");
+  container.innerHTML = "";
+
+  if (state.bookmarks.length === 0) {
+    container.innerHTML =
+      '<div style="padding: 20px; text-align: center; color: var(--text-muted); font-size: 13px;">No bookmarks yet.<br>Hover over an article and click 🔖 to add one.</div>';
+    return;
+  }
+
+  for (const bm of state.bookmarks) {
+    const item = document.createElement("div");
+    item.className = "act-item bookmark-item";
+
+    const title = document.createElement("div");
+    title.className = "act-item-title";
+    title.textContent = `${bm.article_label} — ${bm.act_title}`;
+
+    const snippet = document.createElement("div");
+    snippet.className = "act-item-snippet";
+    snippet.textContent = bm.article_content;
+
+    const removeBtn = document.createElement("button");
+    removeBtn.className = "icon-btn bookmark-remove";
+    removeBtn.textContent = "✕";
+    removeBtn.title = "Remove bookmark";
+    removeBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      await toggleBookmark(bm.bookmark.article_id, bm.bookmark.act_id);
+    });
+
+    item.appendChild(title);
+    item.appendChild(snippet);
+    item.appendChild(removeBtn);
+    item.addEventListener("click", () => {
+      selectAct(bm.bookmark.act_id).then(() => {
+        scrollToArticle(bm.bookmark.article_id);
+      });
+    });
+    container.appendChild(item);
+  }
+}
+
+function renderHistoryList() {
+  const container = $("#history-list");
+  container.innerHTML = "";
+
+  if (state.readingHistory.length === 0) {
+    container.innerHTML =
+      '<div style="padding: 20px; text-align: center; color: var(--text-muted); font-size: 13px;">No reading history yet.</div>';
+    return;
+  }
+
+  const seen = new Set<string>();
+  for (const entry of state.readingHistory) {
+    const key = entry.act_id + (entry.article_id || "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const item = document.createElement("div");
+    item.className = "act-item";
+
+    const title = document.createElement("div");
+    title.className = "act-item-title";
+    title.textContent = entry.article_label
+      ? `${entry.article_label} — ${entry.act_title}`
+      : entry.act_title;
+
+    const meta = document.createElement("div");
+    meta.className = "act-item-meta";
+    const date = new Date(entry.viewed_at);
+    meta.textContent = date.toLocaleDateString() + " " + date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+    item.appendChild(title);
+    item.appendChild(meta);
+    item.addEventListener("click", () => {
+      selectAct(entry.act_id).then(() => {
+        if (entry.article_id) scrollToArticle(entry.article_id);
+      });
+    });
+    container.appendChild(item);
+  }
+}
+
+function switchTab(tab: string) {
+  state.activeTab = tab;
+  document.querySelectorAll(".sidebar-tab").forEach((el) => {
+    el.classList.toggle("active", (el as HTMLElement).dataset.tab === tab);
+  });
+  document.querySelectorAll(".tab-content").forEach((el) => {
+    el.classList.toggle("active", el.id === `tab-${tab}`);
+  });
+  if (tab === "bookmarks") loadBookmarks();
+  if (tab === "history") loadReadingHistory();
+}
+
+async function selectAct(actId: string, addToNav = true) {
   try {
     const actData = await api.getAct(actId);
     state.currentAct = actData;
@@ -128,6 +268,8 @@ async function selectAct(actId: string) {
       }
     }
 
+    await api.addReadingHistory(actId);
+
     $("#empty-state").style.display = "none";
     $("#viewer-container").style.display = "flex";
     $("#act-title").textContent = actData.act.title;
@@ -135,8 +277,56 @@ async function selectAct(actId: string) {
     renderDocument();
     renderActsList();
     closeReferencePanel();
+    updateNavButtons();
+
+    if (addToNav) {
+      pushNavHistory({ actId, articleId: null, label: actData.act.title });
+    }
+
+    loadReadingHistory();
   } catch (e) {
     showToast(`Failed to load act: ${e}`, "error");
+  }
+}
+
+function pushNavHistory(entry: NavEntry) {
+  state.navHistory = state.navHistory.slice(0, state.navIndex + 1);
+  state.navHistory.push(entry);
+  state.navIndex = state.navHistory.length - 1;
+  updateNavButtons();
+}
+
+function updateNavButtons() {
+  const backBtn = $("#btn-nav-back") as HTMLButtonElement;
+  const fwdBtn = $("#btn-nav-forward") as HTMLButtonElement;
+  backBtn.disabled = state.navIndex <= 0;
+  fwdBtn.disabled = state.navIndex >= state.navHistory.length - 1;
+}
+
+async function navigateBack() {
+  if (state.navIndex <= 0) return;
+  state.navIndex--;
+  const entry = state.navHistory[state.navIndex];
+  await selectAct(entry.actId, false);
+  if (entry.articleId) scrollToArticle(entry.articleId);
+  updateNavButtons();
+}
+
+async function navigateForward() {
+  if (state.navIndex >= state.navHistory.length - 1) return;
+  state.navIndex++;
+  const entry = state.navHistory[state.navIndex];
+  await selectAct(entry.actId, false);
+  if (entry.articleId) scrollToArticle(entry.articleId);
+  updateNavButtons();
+}
+
+function scrollToArticle(articleId: string) {
+  const el = document.getElementById(`article-${articleId}`);
+  if (el) {
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.classList.add("highlighted");
+    setTimeout(() => el.classList.remove("highlighted"), 2000);
   }
 }
 
@@ -152,7 +342,8 @@ function renderDocument() {
   }
 
   for (const article of state.currentAct.articles) {
-    const articleEl = renderArticle(article, state.articleRefs.get(article.id) || []);
+    const refs = state.articleRefs.get(article.id) || [];
+    const articleEl = renderArticle(article, refs);
     panel.appendChild(articleEl);
   }
 }
@@ -162,10 +353,43 @@ function renderArticle(article: Article, refs: CrossReference[]): HTMLElement {
   articleEl.className = "article";
   articleEl.id = `article-${article.id}`;
 
-  const label = document.createElement("div");
+  const header = document.createElement("div");
+  header.className = "article-header";
+
+  const label = document.createElement("span");
   label.className = "article-label";
   label.textContent = article.label;
-  articleEl.appendChild(label);
+  header.appendChild(label);
+
+  if (refs.length > 0) {
+    const badge = document.createElement("span");
+    badge.className = "ref-count-badge";
+    badge.textContent = `🔗 ${refs.length}`;
+    badge.title = `${refs.length} cross-reference${refs.length !== 1 ? "s" : ""} in this article`;
+    header.appendChild(badge);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "article-actions";
+
+  const bookmarkBtn = document.createElement("button");
+  bookmarkBtn.className = "article-action-btn";
+  const isBm = state.bookmarkedIds.has(article.id);
+  bookmarkBtn.textContent = isBm ? "🔖" : "📑";
+  bookmarkBtn.classList.toggle("bookmarked", isBm);
+  bookmarkBtn.title = isBm ? "Remove bookmark" : "Add bookmark";
+  bookmarkBtn.addEventListener("click", () => toggleBookmark(article.id, article.act_id));
+  actions.appendChild(bookmarkBtn);
+
+  const copyBtn = document.createElement("button");
+  copyBtn.className = "article-action-btn";
+  copyBtn.textContent = "📋";
+  copyBtn.title = "Copy article text";
+  copyBtn.addEventListener("click", () => copyArticle(article));
+  actions.appendChild(copyBtn);
+
+  header.appendChild(actions);
+  articleEl.appendChild(header);
 
   const content = document.createElement("div");
   content.className = "article-content";
@@ -178,6 +402,33 @@ function renderArticle(article: Article, refs: CrossReference[]): HTMLElement {
 
   articleEl.appendChild(content);
   return articleEl;
+}
+
+async function toggleBookmark(articleId: string, actId: string) {
+  try {
+    if (state.bookmarkedIds.has(articleId)) {
+      await api.removeBookmark(articleId);
+      state.bookmarkedIds.delete(articleId);
+      showToast("Bookmark removed");
+    } else {
+      await api.addBookmark(articleId, actId);
+      state.bookmarkedIds.add(articleId);
+      showToast("Bookmark added");
+    }
+    await loadBookmarks();
+    if (state.currentAct) renderDocument();
+  } catch (e) {
+    showToast(`Bookmark failed: ${e}`, "error");
+  }
+}
+
+function copyArticle(article: Article) {
+  const text = `${article.label}\n\n${article.content}`;
+  navigator.clipboard.writeText(text).then(() => {
+    showToast(`Copied ${article.label} to clipboard`);
+  }).catch(() => {
+    showToast("Failed to copy", "error");
+  });
 }
 
 function linkifyReferences(
@@ -250,6 +501,15 @@ async function handleReferenceClick(target: HTMLElement) {
     if (!resolved) {
       showToast("Referenced article not found in library", "error");
       return;
+    }
+
+    if (resolved.article) {
+      pushNavHistory({
+        actId: resolved.act.id,
+        articleId: resolved.article.id,
+        label: `${resolved.article.label} — ${resolved.act.title}`,
+      });
+      await api.addReadingHistory(resolved.act.id, resolved.article.id);
     }
 
     if (state.settings.reference_mode === "popup") {
@@ -328,6 +588,160 @@ function closeReferencePanel() {
   docPanel.classList.remove("split-view");
 }
 
+// --- Reference hover tooltip ---
+
+let tooltipTimeout: ReturnType<typeof setTimeout> | null = null;
+
+async function showRefTooltip(target: HTMLElement, x: number, y: number) {
+  const sourceActId = target.dataset.sourceAct || "";
+  const targetActId = target.dataset.targetAct || null;
+  const targetArticle = target.dataset.targetArticle || null;
+  const refType = target.dataset.refType || "";
+
+  if (refType === "external_act" || refType === "code") return;
+
+  const tooltip = $("#ref-tooltip");
+  tooltip.innerHTML = '<div class="ref-tooltip-content">Loading...</div>';
+  tooltip.style.display = "block";
+  positionTooltip(tooltip, x, y);
+
+  try {
+    const resolved = await api.resolveReference(targetActId, targetArticle, sourceActId);
+    if (!resolved || !resolved.article) {
+      tooltip.innerHTML = '<div class="ref-tooltip-content" style="color: var(--text-muted);">Article not found in library</div>';
+      return;
+    }
+
+    const preview = resolved.article.content.slice(0, 300);
+    tooltip.innerHTML = `
+      <div class="ref-tooltip-title">${escapeHtml(resolved.article.label)} — ${escapeHtml(resolved.act.title)}</div>
+      <div class="ref-tooltip-content">${escapeHtml(preview)}${resolved.article.content.length > 300 ? "..." : ""}</div>
+      <div class="ref-tooltip-hint">Click to open</div>
+    `;
+  } catch {
+    tooltip.style.display = "none";
+  }
+}
+
+function positionTooltip(tooltip: HTMLElement, x: number, y: number) {
+  const rect = tooltip.getBoundingClientRect();
+  const padding = 12;
+  let left = x + 16;
+  let top = y + 16;
+
+  if (left + rect.width > window.innerWidth - padding) {
+    left = x - rect.width - 16;
+  }
+  if (top + rect.height > window.innerHeight - padding) {
+    top = y - rect.height - 16;
+  }
+
+  tooltip.style.left = `${Math.max(padding, left)}px`;
+  tooltip.style.top = `${Math.max(padding, top)}px`;
+}
+
+function hideRefTooltip() {
+  if (tooltipTimeout) {
+    clearTimeout(tooltipTimeout);
+    tooltipTimeout = null;
+  }
+  $("#ref-tooltip").style.display = "none";
+}
+
+// --- In-document search ---
+
+function openSearchOverlay() {
+  if (!state.currentAct) {
+    showToast("Open a document first", "error");
+    return;
+  }
+  $("#search-overlay").style.display = "flex";
+  const input = $("#search-document-input") as HTMLInputElement;
+  input.value = "";
+  input.focus();
+  $("#search-results").innerHTML = "";
+  $("#search-results-count").textContent = "";
+  state.searchResults = [];
+  state.searchIndex = -1;
+}
+
+function closeSearchOverlay() {
+  $("#search-overlay").style.display = "none";
+}
+
+async function performDocumentSearch() {
+  if (!state.currentAct) return;
+  const input = $("#search-document-input") as HTMLInputElement;
+  const query = input.value.trim();
+  if (query.length < 2) {
+    $("#search-results").innerHTML = "";
+    $("#search-results-count").textContent = "";
+    return;
+  }
+
+  try {
+    state.searchResults = await api.searchInAct(state.currentAct.act.id, query);
+    state.searchIndex = -1;
+    renderSearchResults(query);
+  } catch (e) {
+    showToast(`Search failed: ${e}`, "error");
+  }
+}
+
+function renderSearchResults(query: string) {
+  const container = $("#search-results");
+  const count = $("#search-results-count");
+  container.innerHTML = "";
+
+  count.textContent = `${state.searchResults.length} result${state.searchResults.length !== 1 ? "s" : ""}`;
+
+  if (state.searchResults.length === 0) {
+    container.innerHTML =
+      '<div style="padding: 20px; text-align: center; color: var(--text-muted); font-size: 13px;">No results found</div>';
+    return;
+  }
+
+  for (const result of state.searchResults) {
+    const item = document.createElement("div");
+    item.className = "search-result-item";
+
+    const label = document.createElement("div");
+    label.className = "search-result-label";
+    label.textContent = result.article_label;
+
+    const snippet = document.createElement("div");
+    snippet.className = "search-result-snippet";
+    snippet.innerHTML = highlightQuery(result.snippet, query);
+
+    item.appendChild(label);
+    item.appendChild(snippet);
+    item.addEventListener("click", () => {
+      closeSearchOverlay();
+      scrollToArticle(result.article_id);
+    });
+    container.appendChild(item);
+  }
+}
+
+function highlightQuery(text: string, query: string): string {
+  const escaped = escapeHtml(text);
+  const q = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return escaped.replace(new RegExp(`(${q})`, "gi"), "<mark>$1</mark>");
+}
+
+// --- Sidebar collapse ---
+
+function toggleSidebar() {
+  state.sidebarCollapsed = !state.sidebarCollapsed;
+  const sidebar = $("#sidebar");
+  sidebar.classList.toggle("collapsed", state.sidebarCollapsed);
+  const collapseBtn = $("#btn-collapse-sidebar");
+  collapseBtn.textContent = state.sidebarCollapsed ? "▶" : "◀";
+  localStorage.setItem("sidebarCollapsed", String(state.sidebarCollapsed));
+}
+
+// --- Import handlers ---
+
 async function handleImportFile() {
   try {
     const result = await api.importFile();
@@ -340,6 +754,21 @@ async function handleImportFile() {
     }
   } catch (e) {
     showToast(`Import failed: ${e}`, "error");
+  }
+}
+
+async function handleLoadDemo() {
+  try {
+    showToast("Loading demo document...");
+    const result = await api.loadDemo();
+    showToast(
+      `Demo loaded: "${result.title}" — ${result.articles_count} articles, ${result.references_count} references`,
+    );
+    await loadActs();
+    await loadBookmarks();
+    await selectAct(result.act_id);
+  } catch (e) {
+    showToast(`Failed to load demo: ${e}`, "error");
   }
 }
 
@@ -451,17 +880,17 @@ function toggleReferenceMode() {
 
 function openSettings() {
   const modal = $("#settings-modal");
-  ( $("#setting-reference-mode") as HTMLSelectElement ).value = state.settings.reference_mode;
-  ( $("#setting-theme") as HTMLSelectElement ).value = state.settings.theme;
-  ( $("#setting-font-size") as HTMLInputElement ).value = String(state.settings.font_size);
+  ($("#setting-reference-mode") as HTMLSelectElement).value = state.settings.reference_mode;
+  ($("#setting-theme") as HTMLSelectElement).value = state.settings.theme;
+  ($("#setting-font-size") as HTMLInputElement).value = String(state.settings.font_size);
   $("#font-size-value").textContent = String(state.settings.font_size);
   modal.style.display = "flex";
 }
 
 async function saveSettingsFromModal() {
-  state.settings.reference_mode = ( $("#setting-reference-mode") as HTMLSelectElement ).value;
-  state.settings.theme = ( $("#setting-theme") as HTMLSelectElement ).value;
-  state.settings.font_size = parseInt(( $("#setting-font-size") as HTMLInputElement ).value, 10);
+  state.settings.reference_mode = ($("#setting-reference-mode") as HTMLSelectElement).value;
+  state.settings.theme = ($("#setting-theme") as HTMLSelectElement).value;
+  state.settings.font_size = parseInt(($("#setting-font-size") as HTMLInputElement).value, 10);
 
   try {
     await api.saveSettings(state.settings);
@@ -477,17 +906,31 @@ async function saveSettingsFromModal() {
   }
 }
 
+// --- Event listeners ---
+
 function setupEventListeners() {
   $("#btn-import-file").addEventListener("click", handleImportFile);
   $("#btn-import-eli").addEventListener("click", handleImportEli);
+  $("#btn-load-demo").addEventListener("click", handleLoadDemo);
+  $("#btn-empty-demo").addEventListener("click", handleLoadDemo);
   $("#btn-settings").addEventListener("click", openSettings);
   $("#btn-toggle-mode").addEventListener("click", toggleReferenceMode);
   $("#btn-rescan").addEventListener("click", handleRescan);
   $("#btn-delete-act").addEventListener("click", handleDeleteAct);
+  $("#btn-collapse-sidebar").addEventListener("click", toggleSidebar);
+  $("#btn-nav-back").addEventListener("click", navigateBack);
+  $("#btn-nav-forward").addEventListener("click", navigateForward);
+  $("#btn-search-document").addEventListener("click", openSearchOverlay);
 
   $("#search-acts").addEventListener("input", (e) => {
     state.searchQuery = (e.target as HTMLInputElement).value;
     renderActsList();
+  });
+
+  document.querySelectorAll(".sidebar-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      switchTab((tab as HTMLElement).dataset.tab || "acts");
+    });
   });
 
   $("#popup-close").addEventListener("click", closePopup);
@@ -514,28 +957,119 @@ function setupEventListeners() {
     $("#eli-modal").style.display = "none";
   });
 
+  // Search overlay
+  $("#search-close").addEventListener("click", closeSearchOverlay);
+  $("#search-document-input").addEventListener("input", performDocumentSearch);
+  $("#search-overlay").addEventListener("click", (e) => {
+    if (e.target === $("#search-overlay")) closeSearchOverlay();
+  });
+
+  // Reference link clicks and hover
   document.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     if (target.classList.contains("ref-link")) {
       e.preventDefault();
+      hideRefTooltip();
       handleReferenceClick(target);
     }
   });
 
+  document.addEventListener("mouseover", (e) => {
+    const target = e.target as HTMLElement;
+    if (target.classList.contains("ref-link")) {
+      tooltipTimeout = setTimeout(() => {
+        const rect = target.getBoundingClientRect();
+        showRefTooltip(target, rect.left, rect.bottom);
+      }, 400);
+    }
+  });
+
+  document.addEventListener("mouseout", (e) => {
+    const target = e.target as HTMLElement;
+    if (target.classList.contains("ref-link")) {
+      hideRefTooltip();
+    }
+  });
+
+  // Keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closePopup();
       closeReferencePanel();
+      closeSearchOverlay();
+      hideRefTooltip();
       $("#settings-modal").style.display = "none";
       $("#eli-modal").style.display = "none";
+      return;
     }
+
+    if ((e.ctrlKey || e.metaKey) && e.key === "f") {
+      e.preventDefault();
+      openSearchOverlay();
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+      e.preventDefault();
+      ($( "#search-acts") as HTMLInputElement).focus();
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key === "b") {
+      e.preventDefault();
+      toggleSidebar();
+      return;
+    }
+
+    if (e.altKey && e.key === "ArrowLeft") {
+      e.preventDefault();
+      navigateBack();
+      return;
+    }
+
+    if (e.altKey && e.key === "ArrowRight") {
+      e.preventDefault();
+      navigateForward();
+      return;
+    }
+  });
+
+  // System theme change listener
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (state.settings.theme === "system") applySettings();
   });
 }
 
+// --- Init ---
+
 async function init() {
   setupEventListeners();
+
+  const savedCollapsed = localStorage.getItem("sidebarCollapsed");
+  if (savedCollapsed === "true") {
+    state.sidebarCollapsed = true;
+    $("#sidebar").classList.add("collapsed");
+    $("#btn-collapse-sidebar").textContent = "▶";
+  }
+
   await loadSettings();
   await loadActs();
+  await loadBookmarks();
+  await loadReadingHistory();
+
+  // Restore last viewed act
+  try {
+    const lastActId = await api.getLastViewedAct();
+    if (lastActId) {
+      const exists = state.acts.some((a) => a.id === lastActId);
+      if (exists) {
+        await selectAct(lastActId);
+        return;
+      }
+    }
+  } catch {
+    // ignore
+  }
 }
 
 init();
