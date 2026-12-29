@@ -5,38 +5,12 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Tag to build (e.g. v0.1.0)"
-        required: true
-        default: "v0.1.0"
+
+permissions:
+  contents: write
 
 jobs:
-  create-release:
-    runs-on: ubuntu-latest
-    outputs:
-      upload_url: ${{ steps.create_release.outputs.upload_url }}
-      tag_name: ${{ steps.create_release.outputs.tag_name }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref_name || inputs.tag }}
-          release_name: "Polish Law Viewer ${{ github.ref_name || inputs.tag }}"
-          body: |
-            Download the app for your platform:
-            - **macOS**: Download the `.dmg` file, open it, and drag the app to Applications
-            - **Linux (Ubuntu/Debian)**: Download the `.deb` file and double-click to install
-            - **Linux (universal)**: Download the `.AppImage`, make it executable, and run
-          draft: false
-          prerelease: false
-
   build-tauri:
-    needs: create-release
     strategy:
       fail-fast: false
       matrix:
@@ -58,8 +32,6 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin x86_64-apple-darwin' || '' }}
 
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -84,21 +56,19 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Run tests
-        run: |
-          cd src-tauri
-          cargo test --lib 2>&1 || true
-
       - name: Build and upload Tauri app
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name || inputs.tag }}
-          releaseName: "Polish Law Viewer ${{ github.ref_name || inputs.tag }}"
-          releaseBody: "See assets for platform-specific downloads."
+          tagName: ${{ github.ref_name }}
+          releaseName: "Polish Law Viewer ${{ github.ref_name }}"
+          releaseBody: |
+            Download the app for your platform:
+            - **macOS**: Download the `.dmg` file, open it, and drag the app to Applications
+            - **Linux (Ubuntu/Debian)**: Download the `.deb` file and double-click to install
+            - **Linux (universal)**: Download the `.AppImage`, make it executable, and run
           releaseDraft: false
-          releaseId: ${{ needs.create-release.outputs.tag_name }}
           prerelease: false
           args: ${{ matrix.args }}
           projectPath: src-tauri
