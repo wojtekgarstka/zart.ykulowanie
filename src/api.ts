@@ -4,10 +4,14 @@ import type {
   ActWithArticles,
   AppSettings,
   Article,
+  Bookmark,
+  BookmarkWithArticle,
   CrossReference,
   ImportResult,
   LegalAct,
+  ReadingHistoryEntry,
   ReferenceTarget,
+  SearchResult,
 } from "./types";
 
 export async function listActs(): Promise<LegalAct[]> {
@@ -78,4 +82,62 @@ export async function searchActsEli(
 
 export async function rescanReferences(actId: string): Promise<number> {
   return invoke<number>("rescan_references", { actId });
+}
+
+export async function addBookmark(
+  articleId: string,
+  actId: string,
+  note?: string,
+): Promise<Bookmark> {
+  return invoke<Bookmark>("add_bookmark", { articleId, actId, note });
+}
+
+export async function removeBookmark(articleId: string): Promise<void> {
+  return invoke<void>("remove_bookmark", { articleId });
+}
+
+export async function isBookmarked(articleId: string): Promise<boolean> {
+  return invoke<boolean>("is_bookmarked", { articleId });
+}
+
+export async function listBookmarks(): Promise<BookmarkWithArticle[]> {
+  return invoke<BookmarkWithArticle[]>("list_bookmarks");
+}
+
+export async function addReadingHistory(
+  actId: string,
+  articleId?: string,
+): Promise<void> {
+  return invoke<void>("add_reading_history", { actId, articleId });
+}
+
+export async function getReadingHistory(
+  limit?: number,
+): Promise<ReadingHistoryEntry[]> {
+  return invoke<ReadingHistoryEntry[]>("get_reading_history", { limit });
+}
+
+export async function searchInAct(
+  actId: string,
+  query: string,
+): Promise<SearchResult[]> {
+  return invoke<SearchResult[]>("search_in_act", { actId, query });
+}
+
+export async function searchAllActs(query: string): Promise<SearchResult[]> {
+  return invoke<SearchResult[]>("search_all_acts", { query });
+}
+
+export async function getLastViewedAct(): Promise<string | null> {
+  return invoke<string | null>("get_last_viewed_act");
+}
+
+export async function getArticleReferenceCount(
+  articleId: string,
+): Promise<number> {
+  return invoke<number>("get_article_reference_count", { articleId });
+}
+
+export async function loadDemo(): Promise<ImportResult> {
+  return invoke<ImportResult>("load_demo");
 }

@@ -66,6 +66,42 @@ pub struct AppSettings {
     pub font_size: i32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub id: String,
+    pub article_id: String,
+    pub act_id: String,
+    pub note: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BookmarkWithArticle {
+    pub bookmark: Bookmark,
+    pub article_number: String,
+    pub article_label: String,
+    pub article_content: String,
+    pub act_title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadingHistoryEntry {
+    pub id: String,
+    pub act_id: String,
+    pub article_id: Option<String>,
+    pub viewed_at: String,
+    pub act_title: String,
+    pub article_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResult {
+    pub article_id: String,
+    pub article_number: String,
+    pub article_label: String,
+    pub snippet: String,
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {

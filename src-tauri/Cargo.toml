@@ -1,6 +1,6 @@
 [package]
 name = "polish-law-viewer"
-version = "0.1.0"
+version = "0.2.0"
 description = "A desktop viewer for Polish legal documents with cross-references"
 authors = ["you"]
 edition = "2021"

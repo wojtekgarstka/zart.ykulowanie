@@ -200,6 +200,137 @@ pub fn rescan_references(state: State<AppState>, act_id: String) -> Result<usize
     Ok(count)
 }
 
+#[tauri::command]
+pub fn add_bookmark(
+    state: State<AppState>,
+    article_id: String,
+    act_id: String,
+    note: Option<String>,
+) -> Result<Bookmark, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.add_bookmark(&article_id, &act_id, note.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn remove_bookmark(state: State<AppState>, article_id: String) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.remove_bookmark(&article_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn is_bookmarked(state: State<AppState>, article_id: String) -> Result<bool, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.is_bookmarked(&article_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_bookmarks(state: State<AppState>) -> Result<Vec<BookmarkWithArticle>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.list_bookmarks().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn add_reading_history(
+    state: State<AppState>,
+    act_id: String,
+    article_id: Option<String>,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.add_reading_history(&act_id, article_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_reading_history(
+    state: State<AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<ReadingHistoryEntry>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_reading_history(limit.unwrap_or(20))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn search_in_act(
+    state: State<AppState>,
+    act_id: String,
+    query: String,
+) -> Result<Vec<SearchResult>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.search_in_act(&act_id, &query).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn search_all_acts(
+    state: State<AppState>,
+    query: String,
+) -> Result<Vec<SearchResult>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.search_all_acts(&query).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_last_viewed_act(state: State<AppState>) -> Result<Option<String>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_last_viewed_act().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_article_reference_count(
+    state: State<AppState>,
+    article_id: String,
+) -> Result<usize, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let refs = db
+        .get_references_for_article(&article_id)
+        .map_err(|e| e.to_string())?;
+    Ok(refs.len())
+}
+
+#[tauri::command]
+pub fn load_demo(state: State<AppState>) -> Result<ImportResult, String> {
+    let demo_html = include_str!("../../demo/regulamin_sejmu_demo.html");
+    let parsed = parser::parse_html_content(demo_html).map_err(|e| e.to_string())?;
+
+    let act = parser::act_from_parsed(&parsed, Some("demo://regulamin_sejmu".to_string()));
+    let articles = parser::articles_from_parsed(&parsed, &act.id);
+
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+
+    if let Some(existing) = db.list_acts().map_err(|e| e.to_string())?
+        .iter()
+        .find(|a| a.source_path.as_deref() == Some("demo://regulamin_sejmu"))
+    {
+        return Ok(ImportResult {
+            act_id: existing.id.clone(),
+            title: existing.title.clone(),
+            articles_count: db.get_articles(&existing.id).map_err(|e| e.to_string())?.len(),
+            references_count: 0,
+        });
+    }
+
+    db.insert_act(&act).map_err(|e| e.to_string())?;
+
+    let mut refs_count = 0;
+    for article in &articles {
+        db.insert_article(article).map_err(|e| e.to_string())?;
+
+        let refs = state.detector.detect(&article.content, &article.id);
+        for reference in &refs {
+            db.insert_reference(reference).map_err(|e| e.to_string())?;
+        }
+        refs_count += refs.len();
+    }
+
+    Ok(ImportResult {
+        act_id: act.id,
+        title: act.title,
+        articles_count: articles.len(),
+        references_count: refs_count,
+    })
+}
+
 pub fn app_state(db_path: PathBuf) -> Result<AppState> {
     AppState::new(db_path)
 }
