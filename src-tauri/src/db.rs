@@ -299,6 +299,14 @@ impl Db {
         Ok(())
     }
 
+    pub fn rename_act(&self, id: &str, new_title: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE acts SET title = ?1, updated_at = ?2 WHERE id = ?3",
+            params![new_title, now_iso(), id],
+        )?;
+        Ok(())
+    }
+
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
         let mut stmt = self.conn.prepare("SELECT value FROM settings WHERE key = ?1")?;
         let mut rows = stmt.query_map([key], |row| row.get::<_, String>(0))?;

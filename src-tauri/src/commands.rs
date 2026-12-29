@@ -334,3 +334,9 @@ pub fn load_demo(state: State<AppState>) -> Result<ImportResult, String> {
 pub fn app_state(db_path: PathBuf) -> Result<AppState> {
     AppState::new(db_path)
 }
+
+#[tauri::command]
+pub fn rename_act(state: State<AppState>, id: String, new_title: String) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.rename_act(&id, &new_title).map_err(|e| e.to_string())
+}

@@ -24,8 +24,9 @@ pub struct RefMatch {
 impl ReferenceDetector {
     pub fn new() -> Self {
         let patterns = vec![
+            // Most specific patterns first — they win dedup conflicts
             RefPattern {
-                regex: Regex::new(r"[Zz]ob\.?\s+([Aa]rt\.?\s*\d+[a-zA-Z]?(?:\s+ust\.?\s*\d+)?)").unwrap(),
+                regex: Regex::new(r"\b[Zz]ob\.?\s+([Aa]rt\.?\s*\d+[a-zA-Z]?(?:\s+ust\.?\s*\d+)?)").unwrap(),
                 ref_type: "see",
                 extract: |caps| {
                     let inner = caps.get(1).unwrap().as_str();
@@ -40,7 +41,7 @@ impl ReferenceDetector {
                 },
             },
             RefPattern {
-                regex: Regex::new(r"[Uu]staw\w*\s+z\s+dnia\s+([\d\s\w]+?)\s+(\d{4})\s*r\.?(?:\s+Nr\s+\d+)?(?:\s+poz\.?\s+(\d+))?").unwrap(),
+                regex: Regex::new(r"\b[Uu]staw\w*\s+z\s+dnia\s+([\d\s\w]+?)\s+(\d{4})\s*r\.?(?:\s+Nr\s+\d+)?(?:\s+poz\.?\s+(\d+))?").unwrap(),
                 ref_type: "external_act",
                 extract: |caps| RefMatch {
                     target_act_id: None,
@@ -50,7 +51,7 @@ impl ReferenceDetector {
                 },
             },
             RefPattern {
-                regex: Regex::new(r"[Kk]odeksu\s+(\w+)").unwrap(),
+                regex: Regex::new(r"\b[Kk]odeksu\s+(\w+)").unwrap(),
                 ref_type: "code",
                 extract: |caps| RefMatch {
                     target_act_id: None,
@@ -59,8 +60,9 @@ impl ReferenceDetector {
                     raw_text: caps.get(0).unwrap().as_str().to_string(),
                 },
             },
+            // Article with optional ust/pkt/lit — word boundary prevents matching inside words
             RefPattern {
-                regex: Regex::new(r"[Aa]rt\.?\s*(\d+[a-zA-Z]?)(?:\s+ust\.?\s*(\d+))?(?:\s+pkt\.?\s*(\d+))?(?:\s+lit\.?\s*([a-zA-Z]))?").unwrap(),
+                regex: Regex::new(r"\b[Aa]rt\.?\s*(\d+[a-zA-Z]?)(?:\s+ust\.?\s*(\d+))?(?:\s+pkt\.?\s*(\d+))?(?:\s+lit\.?\s*([a-zA-Z]))?").unwrap(),
                 ref_type: "article",
                 extract: |caps| RefMatch {
                     target_act_id: None,
@@ -79,8 +81,9 @@ impl ReferenceDetector {
                     raw_text: caps.get(0).unwrap().as_str().to_string(),
                 },
             },
+            // Bare "ust. N" — word boundary + requires digits so "ustawa" etc. won't match
             RefPattern {
-                regex: Regex::new(r"[Uu]st\.?\s*(\d+)(?:\s+pkt\.?\s*(\d+))?").unwrap(),
+                regex: Regex::new(r"\b[Uu]st\.?\s+(\d+)(?:\s+pkt\.?\s*(\d+))?").unwrap(),
                 ref_type: "ust",
                 extract: |caps| RefMatch {
                     target_act_id: None,
@@ -90,7 +93,7 @@ impl ReferenceDetector {
                 },
             },
             RefPattern {
-                regex: Regex::new(r"[Pp]kt\.?\s*(\d+)").unwrap(),
+                regex: Regex::new(r"\b[Pp]kt\.?\s+(\d+)").unwrap(),
                 ref_type: "pkt",
                 extract: |caps| RefMatch {
                     target_act_id: None,
@@ -104,6 +107,13 @@ impl ReferenceDetector {
         Self { patterns }
     }
 
+    /// Convert a byte offset to a character (Unicode scalar value) offset.
+    /// Rust regex returns byte offsets; JS string.slice() uses UTF-16 code units.
+    /// For BMP characters (including all Polish diacritics), char count == UTF-16 units.
+    fn byte_to_char_offset(text: &str, byte_offset: usize) -> usize {
+        text[..byte_offset].chars().count()
+    }
+
     pub fn detect(&self, text: &str, source_article_id: &str) -> Vec<CrossReference> {
         let mut references = Vec::new();
         let mut seen_spans: Vec<(usize, usize)> = Vec::new();
@@ -111,10 +121,24 @@ impl ReferenceDetector {
         for pattern in &self.patterns {
             for caps in pattern.regex.captures_iter(text) {
                 let mat = caps.get(0).unwrap();
-                let start = mat.start();
-                let end = mat.end();
+                let start_byte = mat.start();
+                let end_byte = mat.end();
 
-                if seen_spans.iter().any(|(s, e)| start >= *s && end <= *e) {
+                // Convert byte offsets to character offsets for JS compatibility
+                let start = Self::byte_to_char_offset(text, start_byte);
+                let end = Self::byte_to_char_offset(text, end_byte);
+
+                // Skip if this span overlaps significantly with an already-accepted span.
+                // Patterns are ordered most-specific-first, so earlier matches win.
+                let overlaps = seen_spans.iter().any(|(s, e)| {
+                    // Contained within existing span
+                    (start >= *s && end <= *e) ||
+                    // Contains existing span (less specific pattern matching broader text)
+                    (start <= *s && end >= *e) ||
+                    // Partial overlap
+                    (start < *e && end > *s)
+                });
+                if overlaps {
                     continue;
                 }
 

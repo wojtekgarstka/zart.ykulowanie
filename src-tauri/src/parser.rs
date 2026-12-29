@@ -189,7 +189,7 @@ fn extract_articles(document: &Html) -> Result<Vec<ParsedArticle>> {
                 for (idx, el) in elements.iter().enumerate() {
                     let number = extract_article_number(el, idx);
                     let label = format!("Art. {}", number);
-                    let content = el.text().collect::<Vec<_>>().join("\n").trim().to_string();
+                    let content = extract_article_content(el);
                     if !content.is_empty() {
                         articles.push(ParsedArticle {
                             number,
@@ -206,6 +206,44 @@ fn extract_articles(document: &Html) -> Result<Vec<ParsedArticle>> {
     }
 
     extract_articles_by_pattern(document)
+}
+
+/// Extract article content, excluding label elements like "Art. 1." headers.
+/// This prevents the reference detector from finding the label as a self-reference.
+fn extract_article_content(el: &scraper::ElementRef) -> String {
+    // First try content-specific child selectors
+    let content_selectors = [
+        ".article-content",
+        ".article-body",
+        ".content",
+        "[data-content]",
+        ".text",
+        ".article-text",
+    ];
+    for sel in &content_selectors {
+        if let Ok(selector) = Selector::parse(sel) {
+            let contents: Vec<String> = el
+                .select(&selector)
+                .map(|c| c.text().collect::<Vec<_>>().join(" "))
+                .filter(|s| !s.trim().is_empty())
+                .collect();
+            if !contents.is_empty() {
+                return contents.join("\n").trim().to_string();
+            }
+        }
+    }
+
+    // Fallback: extract all text, then strip leading article label pattern.
+    // Only strips at the very start to avoid removing legitimate content.
+    let all_text = el.text().collect::<Vec<_>>().join("\n");
+    strip_leading_article_label(&all_text)
+}
+
+/// Remove a leading "Art. N." / "Art. N" label from text.
+/// Only strips the first occurrence at the start of the text.
+fn strip_leading_article_label(text: &str) -> String {
+    let re = Regex::new(r"^\s*[Aa]rt\.?\s*\d+[a-zA-Z]?\.?\s*").unwrap();
+    re.replace(text, "").trim().to_string()
 }
 
 fn extract_article_number(el: &scraper::ElementRef, idx: usize) -> String {
@@ -240,7 +278,7 @@ fn extract_articles_by_pattern(document: &Html) -> Result<Vec<ParsedArticle>> {
 
 fn extract_articles_from_text(lines: &[&str]) -> Result<Vec<ParsedArticle>> {
     let mut articles = Vec::new();
-    let article_re = Regex::new(r"^\s*[Aa]rt\.?\s*(\d+[a-zA-Z]?)").unwrap();
+    let article_re = Regex::new(r"^\s*[Aa]rt\.?\s*(\d+[a-zA-Z]?)\.?\s*").unwrap();
 
     let mut current_number: Option<String> = None;
     let mut current_content = String::new();

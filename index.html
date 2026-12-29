@@ -7,6 +7,7 @@
   </head>
   <body>
     <div id="app">
+      <button id="sidebar-expand-btn" title="Expand sidebar (Ctrl+B)">▶</button>
       <aside id="sidebar">
         <div class="sidebar-header">
           <h1>⚖️ Law Viewer</h1>
@@ -167,6 +168,12 @@
     </div>
 
     <div id="toast-container" class="toast-container"></div>
+
+    <!-- Loading overlay -->
+    <div id="loading-overlay" class="loading-overlay" style="display: none;">
+      <div class="loading-spinner"></div>
+      <div id="loading-text" class="loading-text">Loading...</div>
+    </div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>
