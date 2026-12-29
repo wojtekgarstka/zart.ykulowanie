@@ -53,12 +53,10 @@
     },
     "macOS": {
       "minimumSystemVersion": "11.0",
-      "frameworks": [],
-      "category": "public.app-category.productivity",
-      "signingIdentity": null
+      "frameworks": []
     },
+    "category": "public.app-category.productivity",
     "longDescription": "A desktop viewer for Polish legal documents with intelligent cross-referencing between articles. Click any reference to instantly see the target article in a popup or side-by-side view.",
-    "shortDescription": "Polish legal document viewer with cross-references",
-    "copyright": "Copyright (c) 2025 wojtekgarstka. MIT License."
+    "shortDescription": "Polish legal document viewer with cross-references"
   }
 }
