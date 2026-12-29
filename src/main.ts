@@ -152,11 +152,61 @@ function renderActsList() {
     if (act.position) parts.push(`poz. ${act.position}`);
     meta.textContent = parts.join(" • ");
 
+    const actions = document.createElement("div");
+    actions.className = "act-item-actions";
+
+    const renameBtn = document.createElement("button");
+    renameBtn.className = "icon-btn";
+    renameBtn.textContent = "✏️";
+    renameBtn.title = "Rename";
+    renameBtn.style.fontSize = "12px";
+    renameBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      startRenameAct(item, act);
+    });
+    actions.appendChild(renameBtn);
+
     item.appendChild(title);
     item.appendChild(meta);
+    item.appendChild(actions);
     item.addEventListener("click", () => selectAct(act.id));
     container.appendChild(item);
   }
+}
+
+function startRenameAct(item: HTMLElement, act: LegalAct) {
+  const titleEl = item.querySelector(".act-item-title") as HTMLElement;
+  if (!titleEl) return;
+
+  const input = document.createElement("input");
+  input.className = "act-item-rename-input";
+  input.value = act.title;
+  titleEl.replaceWith(input);
+  input.focus();
+  input.select();
+
+  const finish = async (save: boolean) => {
+    if (save && input.value.trim() && input.value.trim() !== act.title) {
+      try {
+        await api.renameAct(act.id, input.value.trim());
+        act.title = input.value.trim();
+        showToast("Renamed");
+        if (state.currentAct?.act.id === act.id) {
+          $("#act-title").textContent = act.title;
+        }
+      } catch (e) {
+        showToast(`Rename failed: ${e}`, "error");
+      }
+    }
+    renderActsList();
+  };
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("click", (e) => e.stopPropagation());
 }
 
 function renderBookmarksList() {
@@ -737,37 +787,56 @@ function toggleSidebar() {
   sidebar.classList.toggle("collapsed", state.sidebarCollapsed);
   const collapseBtn = $("#btn-collapse-sidebar");
   collapseBtn.textContent = state.sidebarCollapsed ? "▶" : "◀";
+  const expandBtn = $("#sidebar-expand-btn");
+  expandBtn.classList.toggle("visible", state.sidebarCollapsed);
   localStorage.setItem("sidebarCollapsed", String(state.sidebarCollapsed));
+}
+
+// --- Loading overlay ---
+
+function showLoading(text: string = "Loading...") {
+  $("#loading-text").textContent = text;
+  $("#loading-overlay").style.display = "flex";
+}
+
+function hideLoading() {
+  $("#loading-overlay").style.display = "none";
 }
 
 // --- Import handlers ---
 
 async function handleImportFile() {
   try {
-    const result = await api.importFile();
-    if (result) {
-      showToast(
-        `Imported "${result.title}" — ${result.articles_count} articles, ${result.references_count} references`,
-      );
-      await loadActs();
-      await selectAct(result.act_id);
-    }
+    const path = await api.selectImportFile();
+    if (!path) return;
+
+    showLoading("Importing and analyzing document...");
+    const result = await api.importFilePath(path);
+    await loadActs();
+    await selectAct(result.act_id);
+    hideLoading();
+    showToast(
+      `Imported "${result.title}" — ${result.articles_count} articles, ${result.references_count} references`,
+    );
   } catch (e) {
+    hideLoading();
     showToast(`Import failed: ${e}`, "error");
   }
 }
 
 async function handleLoadDemo() {
   try {
-    showToast("Loading demo document...");
+    showLoading("Loading demo document...");
     const result = await api.loadDemo();
-    showToast(
-      `Demo loaded: "${result.title}" — ${result.articles_count} articles, ${result.references_count} references`,
-    );
     await loadActs();
     await loadBookmarks();
     await selectAct(result.act_id);
+    hideLoading();
+    showToast(
+      `Demo loaded: "${result.title}" — ${result.articles_count} articles, ${result.references_count} references`,
+    );
   } catch (e) {
+    hideLoading();
     showToast(`Failed to load demo: ${e}`, "error");
   }
 }
@@ -789,15 +858,25 @@ async function performEliImport() {
   }
 
   try {
+    showLoading(`Fetching act from ELI: ${eli}...`);
     const result = await api.importFromEli(eli);
+    await loadActs();
+    await selectAct(result.act_id);
+    hideLoading();
+    $("#eli-modal").style.display = "none";
     showToast(
       `Imported "${result.title}" — ${result.articles_count} articles, ${result.references_count} references`,
     );
-    $("#eli-modal").style.display = "none";
-    await loadActs();
-    await selectAct(result.act_id);
   } catch (e) {
-    showToast(`ELI import failed: ${e}`, "error");
+    hideLoading();
+    const msg = String(e);
+    if (msg.includes("404") || msg.includes("not found")) {
+      showToast(`Act not found on ELI: "${eli}". Check the identifier format (e.g., DU/2023/123).`, "error");
+    } else if (msg.includes("timeout") || msg.includes("connect")) {
+      showToast("Could not connect to eli.gov.pl. Check your internet connection.", "error");
+    } else {
+      showToast(`ELI import failed: ${msg}`, "error");
+    }
   }
 }
 
@@ -918,6 +997,7 @@ function setupEventListeners() {
   $("#btn-rescan").addEventListener("click", handleRescan);
   $("#btn-delete-act").addEventListener("click", handleDeleteAct);
   $("#btn-collapse-sidebar").addEventListener("click", toggleSidebar);
+  $("#sidebar-expand-btn").addEventListener("click", toggleSidebar);
   $("#btn-nav-back").addEventListener("click", navigateBack);
   $("#btn-nav-forward").addEventListener("click", navigateForward);
   $("#btn-search-document").addEventListener("click", openSearchOverlay);
@@ -1050,6 +1130,7 @@ async function init() {
     state.sidebarCollapsed = true;
     $("#sidebar").classList.add("collapsed");
     $("#btn-collapse-sidebar").textContent = "▶";
+    $("#sidebar-expand-btn").classList.add("visible");
   }
 
   await loadSettings();

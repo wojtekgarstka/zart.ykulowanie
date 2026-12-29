@@ -3,6 +3,65 @@ mod tests {
     use crate::parser;
     use crate::references::ReferenceDetector;
 
+    // === Offset encoding tests (byte vs char) ===
+
+    #[test]
+    fn test_offsets_with_polish_chars_before_reference() {
+        // Polish diacritics are 2 bytes in UTF-8 but 1 char. Offsets must be char-based.
+        let detector = ReferenceDetector::new();
+        let text = "Zażółć gęślą jaźń art. 42 koniec";
+        let refs = detector.detect(text, "src-1");
+        assert_eq!(refs.len(), 1);
+        let r = &refs[0];
+        // Verify the char offsets slice correctly
+        let chars: Vec<char> = text.chars().collect();
+        let sliced: String = chars[r.start_offset..r.end_offset].iter().collect();
+        assert_eq!(sliced, "art. 42", "Char offsets must slice exactly 'art. 42'");
+    }
+
+    #[test]
+    fn test_offsets_with_many_polish_chars() {
+        let detector = ReferenceDetector::new();
+        let text = "ĄĆĘŁŃÓŚŹŻ ąćęłńóśźż „cudzysłów” — art. 7 i art. 8.";
+        let refs = detector.detect(text, "src-1");
+        assert!(refs.len() >= 2, "Should find both art. 7 and art. 8");
+        let chars: Vec<char> = text.chars().collect();
+        for r in &refs {
+            let sliced: String = chars[r.start_offset..r.end_offset].iter().collect();
+            assert!(sliced.contains("art."), "Slice '{}' should contain 'art.'", sliced);
+        }
+    }
+
+    #[test]
+    fn test_no_partial_word_match() {
+        // "określają" should NOT produce a highlight on "kreśla" or any fragment
+        let detector = ReferenceDetector::new();
+        let text = "przepisy określają zasady";
+        let refs = detector.detect(text, "src-1");
+        assert_eq!(refs.len(), 0, "No references in plain text without citations");
+    }
+
+    #[test]
+    fn test_multiple_articles_connected_by_i() {
+        let detector = ReferenceDetector::new();
+        let text = "przepisy art. 7 i art. 8 określają";
+        let refs = detector.detect(text, "src-1");
+        let art_refs: Vec<_> = refs.iter().filter(|r| r.ref_type == "article").collect();
+        assert_eq!(art_refs.len(), 2, "Should detect both art. 7 and art. 8");
+        assert_eq!(art_refs[0].target_article_number.as_deref(), Some("7"));
+        assert_eq!(art_refs[1].target_article_number.as_deref(), Some("8"));
+    }
+
+    #[test]
+    fn test_label_not_in_content_causes_no_self_reference() {
+        // Simulates the parser fix: content should NOT include "Art. N." label
+        let detector = ReferenceDetector::new();
+        // This is what content looks like AFTER the parser fix (label excluded)
+        let content = "Ustawa określa zasady wykonywania mandatu.";
+        let refs = detector.detect(content, "src-1");
+        assert_eq!(refs.len(), 0, "Clean content should have no self-references");
+    }
+
     // === Reference detection tests ===
 
     #[test]
@@ -231,6 +290,23 @@ mod tests {
     }
 
     // === Integration: parse + detect ===
+
+    #[test]
+    fn test_parse_html_excludes_label_from_content() {
+        let html = r#"
+        <html><body>
+          <h1>Ustawa testowa z 2023 r.</h1>
+          <div class="article" data-number="1">
+            <div class="article-label">Art. 1.</div>
+            <div class="article-content">Treść bez etykiety.</div>
+          </div>
+        </body></html>"#;
+        let parsed = parser::parse_html_content(html).unwrap();
+        assert_eq!(parsed.articles.len(), 1);
+        let content = &parsed.articles[0].content;
+        assert!(!content.contains("Art. 1"), "Content should NOT include the label 'Art. 1'");
+        assert!(content.contains("Treść"), "Content should include the actual text");
+    }
 
     #[test]
     fn test_parse_and_detect_pipeline() {

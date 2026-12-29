@@ -40,7 +40,7 @@ export async function resolveReference(
   });
 }
 
-export async function importFile(): Promise<ImportResult | null> {
+export async function selectImportFile(): Promise<string | null> {
   const selected = await open({
     multiple: false,
     filters: [
@@ -54,8 +54,11 @@ export async function importFile(): Promise<ImportResult | null> {
   if (!selected || typeof selected !== "string") {
     return null;
   }
+  return selected;
+}
 
-  return invoke<ImportResult>("import_file", { path: selected });
+export async function importFilePath(path: string): Promise<ImportResult> {
+  return invoke<ImportResult>("import_file", { path });
 }
 
 export async function importFromEli(eli: string): Promise<ImportResult> {
@@ -140,4 +143,8 @@ export async function getArticleReferenceCount(
 
 export async function loadDemo(): Promise<ImportResult> {
   return invoke<ImportResult>("load_demo");
+}
+
+export async function renameAct(id: string, newTitle: string): Promise<void> {
+  return invoke<void>("rename_act", { id, newTitle });
 }

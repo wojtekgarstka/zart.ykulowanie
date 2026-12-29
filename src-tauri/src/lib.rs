@@ -51,6 +51,7 @@ pub fn run() {
             commands::get_last_viewed_act,
             commands::get_article_reference_count,
             commands::load_demo,
+            commands::rename_act,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
